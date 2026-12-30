@@ -1,6 +1,6 @@
-# FlowKit — Business Automation SaaS Platform
+# Automa — Business Automation SaaS Platform
 
-FlowKit is a modern business automation web application built with **React (JavaScript / JSX only)**, **Vite**, **Tailwind CSS**, **React Router**, **Lucide React**, **Recharts**, and **Supabase**.
+Automa is a modern business automation web application built with **React (JavaScript / JSX only)**, **Vite**, **Tailwind CSS**, **React Router**, **Lucide React**, **Recharts**, and **Supabase**.
 
 It helps small businesses, agencies, freelancers, and entrepreneurs manage workflows, browse templates, configure integrations, and inspect execution history from a single dark-mode-first dashboard.
 
@@ -23,7 +23,7 @@ It helps small businesses, agencies, freelancers, and entrepreneurs manage workf
 ## Folder Structure
 
 ```text
-flowkit/
+Automa/
 ├── index.html
 ├── jsconfig.json
 ├── package.json
@@ -98,7 +98,7 @@ flowkit/
    npm run dev
    ```
 
-   Open `http://localhost:3000`. Without `.env.local` configured, FlowKit runs immediately using sample data persisted in `localStorage`.
+   Open `http://localhost:3000`. Without `.env.local` configured, Automa runs immediately using sample data persisted in `localStorage`.
 
 3. **Build for production**
 
