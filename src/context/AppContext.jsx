@@ -127,10 +127,13 @@ export function AppProvider({ children }) {
   const saveAutomation = useCallback(
     async (payload, existingId = null) => {
       const existing = existingId ? automations.find((a) => a.id === existingId) : null;
-      const record = automationService.buildWorkflowRecord(payload, existing);
+      let record = automationService.buildWorkflowRecord(payload, existing);
 
-      // Honestly verify integration status when trying to activate
-      const missing = getMissingIntegrations(record, integrations);
+      // Always use the live OAuth state when deciding whether a workflow can activate.
+      const latestIntegrations = await integrationService.refreshLiveOAuthStatuses(integrations);
+      setIntegrations(latestIntegrations);
+      integrationService.saveAllLocal(latestIntegrations);
+      const missing = getMissingIntegrations(record, latestIntegrations);
       if (record.status === 'active' && missing.length > 0) {
         record.status = 'connection_required';
         const missingNames = missing.map((p) => INTEGRATION_META[p]?.name || p).join(', ');
@@ -147,15 +150,39 @@ export function AppProvider({ children }) {
         });
       }
 
-      const nextList = existing
+      let nextList = existing
         ? automations.map((a) => (a.id === existingId ? record : a))
         : [record, ...automations];
-
       setAutomations(nextList);
       await automationService.saveAllLocal(nextList);
 
-      if (session?.user && !workspace.isDemo && !existing) {
-        await automationService.createRemote(workspace.id, session.user.id, record);
+      if (session?.user && !workspace.isDemo) {
+        if (existing && !existing.isDemo) {
+          const result = await automationService.updateRemote(workspace.id, existing.id, record);
+          if (result.error) {
+            addToast({
+              title: 'Automation saved locally',
+              description: 'The remote workflow could not be updated. Check your connection and try again.',
+              type: 'warning',
+            });
+          }
+        } else if (!existing || existing.isDemo) {
+          const result = await automationService.createRemote(workspace.id, session.user.id, record);
+          if (result.data?.id) {
+            record = { ...record, id: result.data.id, workspaceId: workspace.id, isDemo: false };
+            nextList = existing
+              ? automations.map((item) => (item.id === existingId ? record : item))
+              : [record, ...automations];
+            setAutomations(nextList);
+            await automationService.saveAllLocal(nextList);
+          } else if (result.error) {
+            addToast({
+              title: 'Automation saved locally only',
+              description: 'Supabase did not save this workflow. A webhook URL cannot be created until it is saved remotely.',
+              type: 'warning',
+            });
+          }
+        }
       }
 
       return record;
@@ -169,7 +196,10 @@ export function AppProvider({ children }) {
       if (!target) return;
 
       const wantsActive = target.status !== 'active';
-      const missing = getMissingIntegrations(target, integrations);
+      const latestIntegrations = await integrationService.refreshLiveOAuthStatuses(integrations);
+      setIntegrations(latestIntegrations);
+      integrationService.saveAllLocal(latestIntegrations);
+      const missing = getMissingIntegrations(target, latestIntegrations);
 
       if (wantsActive && missing.length > 0) {
         const missingNames = missing.map((p) => INTEGRATION_META[p]?.name || p).join(', ');
@@ -222,7 +252,13 @@ export function AppProvider({ children }) {
       const target = automations.find((a) => a.id === id);
       if (!target) return { ok: false, missing: [] };
 
-      const missing = getMissingIntegrations(target, integrations);
+      // Refresh OAuth status at run time. The Integrations page can show Gmail
+      // connected while this context still holds an older local "not_connected" value.
+      const latestIntegrations = await integrationService.refreshLiveOAuthStatuses(integrations);
+      setIntegrations(latestIntegrations);
+      integrationService.saveAllLocal(latestIntegrations);
+
+      const missing = getMissingIntegrations(target, latestIntegrations);
       if (missing.length > 0) {
         const missingNames = missing.map((p) => INTEGRATION_META[p]?.name || p);
         const blockedLog = await executionService.recordBlockedAttempt(target, missingNames);

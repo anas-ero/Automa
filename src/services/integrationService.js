@@ -5,7 +5,38 @@ import { databaseService } from './databaseService.js';
 
 const STORAGE_KEY = 'integrations';
 
+async function applyLiveOAuthStatuses(integrations) {
+  if (!supabase) return integrations;
+  try {
+    const { data, error } = await supabase.functions.invoke('google-gmail-status');
+    if (error) return integrations;
+
+    // Supabase may return a string when an Edge Function responds with a text
+    // content-type; IntegrationsPage already handles this response shape.
+    const result = typeof data === 'string' ? JSON.parse(data) : data;
+    if (typeof result?.connected !== 'boolean') return integrations;
+
+    return integrations.map((item) =>
+      item.provider === 'gmail'
+        ? {
+            ...item,
+            status: result.connected ? 'connected' : 'not_connected',
+            accountLabel: result.connected ? result.accountEmail || item.accountLabel : null,
+            lastCheckedAt: result.updatedAt || item.lastCheckedAt,
+          }
+        : item
+    );
+  } catch {
+    // Keep the last known integration state if the OAuth status service is unavailable.
+    return integrations;
+  }
+}
+
 export const integrationService = {
+  async refreshLiveOAuthStatuses(integrations = []) {
+    return applyLiveOAuthStatuses(integrations);
+  },
+
   async list(workspaceId, useRemote = false) {
     if (useRemote && databaseService.isRemoteEnabled() && workspaceId) {
       const { data, error } = await supabase
@@ -13,7 +44,7 @@ export const integrationService = {
         .select('*')
         .eq('workspace_id', workspaceId);
       if (!error && data?.length) {
-        return INITIAL_INTEGRATIONS.map((base) => {
+        const mapped = INITIAL_INTEGRATIONS.map((base) => {
           const match = data.find((d) => d.provider === base.provider);
           if (!match) return base;
           return {
@@ -25,13 +56,14 @@ export const integrationService = {
             lastCheckedAt: match.last_checked_at,
           };
         });
+        return applyLiveOAuthStatuses(mapped);
       }
     }
 
     const stored = databaseService.readLocal(STORAGE_KEY, null);
-    if (stored && Array.isArray(stored)) return stored;
+    if (stored && Array.isArray(stored)) return applyLiveOAuthStatuses(stored);
     databaseService.writeLocal(STORAGE_KEY, INITIAL_INTEGRATIONS);
-    return INITIAL_INTEGRATIONS;
+    return applyLiveOAuthStatuses(INITIAL_INTEGRATIONS);
   },
 
   saveAllLocal(integrations) {

@@ -23,6 +23,7 @@ import {
 import { Button } from '../components/common/Button.jsx';
 import { IntegrationIcon } from '../components/common/IntegrationIcon.jsx';
 import { StatusIndicator } from '../components/common/StatusIndicator.jsx';
+import { webhookService } from '../services/webhookService.js';
 
 export default function WorkflowBuilderPage() {
   const { id } = useParams();
@@ -47,6 +48,9 @@ export default function WorkflowBuilderPage() {
   const [estimatedMinutesSaved, setEstimatedMinutesSaved] = useState(5);
   const [triggerKey, setTriggerKey] = useState(TRIGGER_CATALOG[0].key);
   const [triggerConfig, setTriggerConfig] = useState({});
+  const [webhookDetails, setWebhookDetails] = useState(null);
+  const [webhookLoading, setWebhookLoading] = useState(false);
+  const [savedAutomationId, setSavedAutomationId] = useState(id || null);
   const [actionSteps, setActionSteps] = useState([
     {
       id: `action-init-1`,
@@ -163,6 +167,77 @@ export default function WorkflowBuilderPage() {
     );
   };
 
+  const handleGenerateWebhook = async (automationId = savedAutomationId || existing?.id) => {
+    if (!automationId || String(automationId).startsWith('auto-')) {
+      addToast({
+        title: 'Save this automation first',
+        description: 'A webhook endpoint can only be created after the automation is saved to your Supabase workspace.',
+        type: 'warning',
+      });
+      return;
+    }
+    setWebhookLoading(true);
+    try {
+      const result = await webhookService.ensureEndpoint(automationId);
+      setWebhookDetails(result);
+      addToast({
+        title: 'Webhook endpoint ready',
+        description: result.secret
+          ? 'Copy the URL and signing secret now. The secret is only shown once.'
+          : 'The endpoint is ready. Rotate the signing secret if you need to reveal a new one.',
+        type: 'success',
+      });
+    } catch (error) {
+      addToast({ title: 'Webhook setup failed', description: error.message, type: 'error' });
+    } finally {
+      setWebhookLoading(false);
+    }
+  };
+
+  const handleRotateWebhookSecret = async () => {
+    const automationId = savedAutomationId || existing?.id;
+    if (!automationId || String(automationId).startsWith('auto-')) return;
+    setWebhookLoading(true);
+    try {
+      const result = await webhookService.rotateSecret(automationId);
+      setWebhookDetails(result);
+      addToast({
+        title: 'Webhook secret rotated',
+        description: 'The previous secret is now invalid. Update the sending app with this new secret.',
+        type: 'success',
+      });
+    } catch (error) {
+      addToast({ title: 'Secret rotation failed', description: error.message, type: 'error' });
+    } finally {
+      setWebhookLoading(false);
+    }
+  };
+
+  const copyWebhookValue = async (value, label) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      addToast({ title: `${label} copied`, description: 'Ready to paste into your sending app.', type: 'success' });
+    } catch {
+      addToast({ title: 'Copy failed', description: 'Select the value and copy it manually.', type: 'warning' });
+    }
+  };
+
+  useEffect(() => {
+    if (existing?.id) setSavedAutomationId(existing.id);
+  }, [existing?.id]);
+
+  useEffect(() => {
+    if (existing && triggerKey === 'webhook_received' && !existing.isDemo) {
+      let mounted = true;
+      webhookService.ensureEndpoint(existing.id)
+        .then((result) => { if (mounted) setWebhookDetails(result); })
+        .catch(() => { if (mounted) setWebhookDetails(null); });
+      return () => { mounted = false; };
+    }
+    setWebhookDetails(null);
+    return undefined;
+  }, [existing?.id, triggerKey]);
+
   const handleSubmit = async (desiredStatus) => {
     if (!name.trim()) {
       addToast({
@@ -203,7 +278,7 @@ export default function WorkflowBuilderPage() {
       })),
     ];
 
-    await saveAutomation(
+    const savedRecord = await saveAutomation(
       {
         name,
         description,
@@ -215,8 +290,16 @@ export default function WorkflowBuilderPage() {
         estimatedMinutesSaved,
         steps: compiledSteps,
       },
-      existing?.id || null
+      savedAutomationId || existing?.id || null
     );
+
+    if (savedRecord?.id) setSavedAutomationId(savedRecord.id);
+
+    if (activeTrigger.key === 'webhook_received') {
+      setStatus(savedRecord?.status || desiredStatus);
+      await handleGenerateWebhook(savedRecord?.id);
+      return;
+    }
 
     navigate('/automations');
   };
@@ -425,6 +508,54 @@ export default function WorkflowBuilderPage() {
               )}
             </div>
           </section>
+
+          {triggerKey === 'webhook_received' && (
+            <section className="mt-5 rounded-xl border border-blue-200 bg-blue-50/60 p-5 dark:border-blue-900/60 dark:bg-blue-950/20">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                    Your incoming webhook
+                  </h3>
+                  <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+                    Save the automation to generate a unique URL. Send a JSON POST request to this endpoint.
+                  </p>
+                </div>
+                <Button variant="secondary" onClick={() => handleGenerateWebhook()} disabled={webhookLoading}>
+                  {webhookLoading ? 'Working…' : webhookDetails?.url ? 'Refresh endpoint' : 'Generate endpoint'}
+                </Button>
+              </div>
+
+              {webhookDetails?.url && (
+                <div className="mt-4 space-y-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">Webhook URL</label>
+                    <div className="flex gap-2">
+                      <input readOnly value={webhookDetails.url} className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-2 font-mono text-xs text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+                      <Button variant="secondary" onClick={() => copyWebhookValue(webhookDetails.url, 'Webhook URL')}>Copy</Button>
+                    </div>
+                  </div>
+                  {webhookDetails.secret ? (
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">Signing secret — shown once</label>
+                      <div className="flex gap-2">
+                        <input readOnly type="password" value={webhookDetails.secret} className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-2 font-mono text-xs text-zinc-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+                        <Button variant="secondary" onClick={() => copyWebhookValue(webhookDetails.secret, 'Signing secret')}>Copy</Button>
+                      </div>
+                      <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">Store this securely in the app that sends requests. Automa stores only its hash.</p>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-zinc-600 dark:text-zinc-400">The existing secret is not retrievable. Rotate it to create and reveal a new secret.</p>
+                  )}
+                  <div className="rounded-lg bg-white/80 p-3 text-xs text-zinc-600 dark:bg-zinc-900/70 dark:text-zinc-300">
+                    Send headers <code>X-Automa-Secret</code>, <code>X-Automa-Timestamp</code>, <code>X-Automa-Request-Id</code>, and <code>X-Automa-Signature</code> (<code>sha256=HMAC_SHA256(secret, timestamp + "." + requestId + "." + rawBody)</code>).
+                  </div>
+                  <Button variant="secondary" onClick={handleRotateWebhookSecret} disabled={webhookLoading}>
+                    Rotate signing secret
+                  </Button>
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Action steps chain */}
           {actionSteps.map((step, index) => {
