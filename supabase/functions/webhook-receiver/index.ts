@@ -2,7 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'content-type, x-automa-signature, x-automa-timestamp, x-automa-secret',
+  'Access-Control-Allow-Headers': 'content-type, x-automa-signature, x-automa-timestamp, x-automa-secret, x-automa-request-id',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
