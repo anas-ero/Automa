@@ -129,10 +129,11 @@ export function AppProvider({ children }) {
       const existing = existingId ? automations.find((a) => a.id === existingId) : null;
       let record = automationService.buildWorkflowRecord(payload, existing);
 
-      // Incoming webhook triggers use a generated per-automation endpoint, not a
-      // workspace-level "Webhooks" integration. Gmail OAuth status is synchronized
-      // into integrationService.list() from google-gmail-status.
-      const missing = getMissingIntegrations(record, integrations);
+      // Always use the live OAuth state when deciding whether a workflow can activate.
+      const latestIntegrations = await integrationService.refreshLiveOAuthStatuses(integrations);
+      setIntegrations(latestIntegrations);
+      integrationService.saveAllLocal(latestIntegrations);
+      const missing = getMissingIntegrations(record, latestIntegrations);
       if (record.status === 'active' && missing.length > 0) {
         record.status = 'connection_required';
         const missingNames = missing.map((p) => INTEGRATION_META[p]?.name || p).join(', ');
@@ -195,7 +196,10 @@ export function AppProvider({ children }) {
       if (!target) return;
 
       const wantsActive = target.status !== 'active';
-      const missing = getMissingIntegrations(target, integrations);
+      const latestIntegrations = await integrationService.refreshLiveOAuthStatuses(integrations);
+      setIntegrations(latestIntegrations);
+      integrationService.saveAllLocal(latestIntegrations);
+      const missing = getMissingIntegrations(target, latestIntegrations);
 
       if (wantsActive && missing.length > 0) {
         const missingNames = missing.map((p) => INTEGRATION_META[p]?.name || p).join(', ');
