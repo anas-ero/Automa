@@ -19,3 +19,22 @@ create index if not exists idx_webhook_endpoints_workspace
 alter table public.webhook_endpoints enable row level security;
 -- No browser policies: endpoint management and delivery are service-role only.
 -- Public requests are accepted only by the Edge Function after HMAC verification.
+
+
+-- Store authenticated inbound requests for audit and future execution dispatch.
+create table if not exists public.webhook_events (
+  id uuid primary key default gen_random_uuid(),
+  endpoint_id uuid not null references public.webhook_endpoints(id) on delete cascade,
+  automation_id uuid not null references public.automations(id) on delete cascade,
+  workspace_id uuid not null references public.workspaces(id) on delete cascade,
+  payload jsonb not null,
+  status text not null default 'received' check (status in ('received', 'processing', 'completed', 'failed')),
+  received_at timestamptz not null default now(),
+  processed_at timestamptz,
+  error_message text
+);
+create index if not exists idx_webhook_events_automation_received
+  on public.webhook_events(automation_id, received_at desc);
+alter table public.webhook_events enable row level security;
+-- Service-role-only writes are performed by webhook-receiver. Workspace reads can
+-- be exposed later through an authenticated UI policy when the event log is added.
