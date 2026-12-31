@@ -224,7 +224,10 @@ export function getActionByKey(key) {
 export function deriveRequiredIntegrations(triggerKey, actionSteps = []) {
   const providers = new Set();
   const trigger = TRIGGER_CATALOG.find((t) => t.key === triggerKey);
-  if (trigger?.provider) providers.add(trigger.provider);
+
+  // An incoming webhook is a per-automation endpoint, not a workspace integration.
+  if (trigger?.provider && triggerKey !== 'webhook_received') providers.add(trigger.provider);
+
   for (const step of actionSteps) {
     const action = ACTION_CATALOG.find((a) => a.key === step.actionKey);
     if (action?.provider) providers.add(action.provider);
