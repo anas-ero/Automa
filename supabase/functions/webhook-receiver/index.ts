@@ -46,15 +46,17 @@ Deno.serve(async (req) => {
 
   const timestamp = req.headers.get('x-automa-timestamp') || '';
   const signature = req.headers.get('x-automa-signature') || '';
+  const requestId = req.headers.get('x-automa-request-id') || '';
   const presentedSecret = req.headers.get('x-automa-secret') || '';
   if (!/^\d{10}$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300 ||
+      !/^[A-Za-z0-9_-]{16,80}$/.test(requestId) ||
       !/^sha256=[a-f0-9]{64}$/.test(signature) || !presentedSecret) {
     return json({ success: false, error: 'Missing or expired webhook authentication headers.' }, 401);
   }
   if (!safeEqual(await digest(presentedSecret), endpoint.secret_hash)) {
     return json({ success: false, error: 'Invalid webhook secret.' }, 401);
   }
-  const expected = await hmac(presentedSecret, `${timestamp}.${raw}`);
+  const expected = await hmac(presentedSecret, timestamp + '.' + requestId + '.' + raw);
   if (!safeEqual(`sha256=${expected}`, signature)) {
     return json({ success: false, error: 'Invalid webhook signature.' }, 401);
   }
@@ -77,9 +79,15 @@ Deno.serve(async (req) => {
     endpoint_id: endpoint.id,
     automation_id: endpoint.automation_id,
     workspace_id: endpoint.workspace_id,
+    request_id: requestId,
     payload,
     status: 'received',
   }).select('id').single();
+  if (eventError?.code === '23505') {
+    const { data: duplicate } = await admin.from('webhook_events').select('id')
+      .eq('endpoint_id', endpoint.id).eq('request_id', requestId).single();
+    return json({ success: true, duplicate: true, eventId: duplicate?.id, message: 'Duplicate request ignored.' }, 200);
+  }
   if (eventError || !event) return json({ success: false, error: 'Webhook could not be recorded.' }, 500);
 
   await admin.from('webhook_endpoints').update({ last_received_at: new Date().toISOString() }).eq('id', endpoint.id);
