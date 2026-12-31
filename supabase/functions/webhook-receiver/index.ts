@@ -47,7 +47,7 @@ Deno.serve(async (req) => {
   const timestamp = req.headers.get('x-automa-timestamp') || '';
   const signature = req.headers.get('x-automa-signature') || '';
   const presentedSecret = req.headers.get('x-automa-secret') || '';
-  if (!/^\\d{10}$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300 ||
+  if (!/^\d{10}$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300 ||
       !/^sha256=[a-f0-9]{64}$/.test(signature) || !presentedSecret) {
     return json({ success: false, error: 'Missing or expired webhook authentication headers.' }, 401);
   }
