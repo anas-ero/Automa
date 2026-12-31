@@ -1,0 +1,5 @@
+[functions.webhook-receiver]
+verify_jwt = false
+
+[functions.webhook-manage]
+verify_jwt = true
