@@ -10,7 +10,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 });
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 async function digest(value: string) {
-  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))));
+  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
 }
 async function hmac(secret: string, message: string) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -21,6 +21,13 @@ function safeEqual(a: string, b: string) {
   let out = 0;
   for (let i = 0; i < a.length; i++) out |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return out === 0;
+}
+
+async function markEventFailed(admin: ReturnType<typeof createClient>, eventId: string, message: string) {
+  const { error } = await admin.from('webhook_events')
+    .update({ status: 'failed', processed_at: new Date().toISOString(), error_message: message })
+    .eq('id', eventId);
+  if (error) console.error('[webhook-receiver] Could not mark event as failed:', error.message);
 }
 
 Deno.serve(async (req) => {
@@ -38,11 +45,18 @@ Deno.serve(async (req) => {
     return json({ success: false, error: 'Body must be a JSON object.' }, 400);
   }
 
-  const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-  const { data: endpoint } = await admin.from('webhook_endpoints')
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !serviceRoleKey) {
+    console.error('[webhook-receiver] Missing Supabase server configuration.');
+    return json({ success: false, error: 'Webhook receiver is not configured.' }, 500);
+  }
+  const admin = createClient(supabaseUrl, serviceRoleKey);
+
+  const { data: endpoint, error: endpointError } = await admin.from('webhook_endpoints')
     .select('id, automation_id, workspace_id, secret_hash, active')
     .eq('token', token).eq('active', true).single();
-  if (!endpoint) return json({ success: false, error: 'Webhook endpoint not found or inactive.' }, 404);
+  if (endpointError || !endpoint) return json({ success: false, error: 'Webhook endpoint not found or inactive.' }, 404);
 
   const timestamp = req.headers.get('x-automa-timestamp') || '';
   const signature = req.headers.get('x-automa-signature') || '';
@@ -62,7 +76,7 @@ Deno.serve(async (req) => {
   }
 
   const { data: automation, error: automationError } = await admin.from('automations')
-    .select('id, status, trigger_type, trigger_config')
+    .select('id, name, status, trigger_type, trigger_config')
     .eq('id', endpoint.automation_id).eq('workspace_id', endpoint.workspace_id).single();
   if (automationError || !automation || automation.trigger_type !== 'webhook_received') {
     return json({ success: false, error: 'Automation trigger is no longer available.' }, 404);
@@ -83,15 +97,114 @@ Deno.serve(async (req) => {
     payload,
     status: 'received',
   }).select('id').single();
+
   if (eventError?.code === '23505') {
-    const { data: duplicate } = await admin.from('webhook_events').select('id')
+    const { data: duplicate } = await admin.from('webhook_events').select('id, status')
       .eq('endpoint_id', endpoint.id).eq('request_id', requestId).single();
-    return json({ success: true, duplicate: true, eventId: duplicate?.id, message: 'Duplicate request ignored.' }, 200);
+    return json({
+      success: true,
+      duplicate: true,
+      eventId: duplicate?.id,
+      status: duplicate?.status,
+      message: 'This request ID was already received; it was not forwarded a second time.',
+    }, 200);
   }
   if (eventError || !event) return json({ success: false, error: 'Webhook could not be recorded.' }, 500);
 
-  await admin.from('webhook_endpoints').update({ last_received_at: new Date().toISOString() }).eq('id', endpoint.id);
-  // This endpoint durably records the event. The workflow action runner is a separate
-  // phase; do not report an email or workflow as completed until that runner exists.
-  return json({ success: true, received: true, eventId: event.id, message: 'Webhook authenticated and recorded.' }, 202);
+  await admin.from('webhook_endpoints')
+    .update({ last_received_at: new Date().toISOString() })
+    .eq('id', endpoint.id);
+
+  const n8nWebhookUrl = Deno.env.get('N8N_WEBHOOK_URL')?.trim();
+  const n8nAuthValue = Deno.env.get('N8N_WEBHOOK_AUTH_VALUE');
+  if (!n8nWebhookUrl || !n8nAuthValue) {
+    await markEventFailed(admin, event.id, 'n8n is not configured. Set N8N_WEBHOOK_URL and N8N_WEBHOOK_AUTH_VALUE in Supabase Edge Function secrets.');
+    return json({
+      success: false,
+      received: true,
+      forwarded: false,
+      eventId: event.id,
+      error: 'The event was recorded, but n8n forwarding is not configured.',
+    }, 503);
+  }
+
+  let parsedN8nUrl: URL;
+  try {
+    parsedN8nUrl = new URL(n8nWebhookUrl);
+    if (parsedN8nUrl.protocol !== 'https:' || parsedN8nUrl.username || parsedN8nUrl.password) {
+      throw new Error('N8N_WEBHOOK_URL must be an HTTPS URL without embedded credentials.');
+    }
+  } catch {
+    await markEventFailed(admin, event.id, 'N8N_WEBHOOK_URL must be a valid HTTPS production webhook URL.');
+    return json({ success: false, received: true, forwarded: false, eventId: event.id, error: 'n8n webhook URL is invalid. Configure an HTTPS production URL.' }, 500);
+  }
+
+  const n8nPayload = {
+    source: 'automa',
+    eventId: event.id,
+    requestId,
+    receivedAt: new Date().toISOString(),
+    automation: {
+      id: automation.id,
+      name: automation.name,
+      triggerType: automation.trigger_type,
+      triggerConfig: automation.trigger_config || {},
+    },
+    payload,
+  };
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15_000);
+  let n8nResponse: Response;
+  try {
+    n8nResponse = await fetch(parsedN8nUrl.toString(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Automa-Internal-Key': n8nAuthValue,
+        'X-Automa-Event-Id': event.id,
+      },
+      body: JSON.stringify(n8nPayload),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    const message = error instanceof Error && error.name === 'AbortError'
+      ? 'Timed out while forwarding the event to n8n.'
+      : 'Could not reach the configured n8n webhook.';
+    console.error('[webhook-receiver] n8n delivery failed:', error);
+    await markEventFailed(admin, event.id, message);
+    return json({ success: false, received: true, forwarded: false, eventId: event.id, error: message }, 502);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  if (!n8nResponse.ok) {
+    const message = `n8n returned HTTP ${n8nResponse.status}.`;
+    await markEventFailed(admin, event.id, message);
+    return json({
+      success: false,
+      received: true,
+      forwarded: false,
+      eventId: event.id,
+      error: 'n8n rejected the event. Check the n8n webhook credential and workflow activation.',
+      n8nStatus: n8nResponse.status,
+    }, 502);
+  }
+
+  const { error: statusError } = await admin.from('webhook_events')
+    .update({ status: 'processing', error_message: null })
+    .eq('id', event.id);
+  if (statusError) console.error('[webhook-receiver] Event was forwarded but status update failed:', statusError.message);
+
+  // n8n's "Respond Immediately" mode only confirms that the webhook was accepted.
+  // A later callback is required before Automa can mark the workflow completed.
+  return json({
+    success: true,
+    received: true,
+    forwarded: true,
+    eventId: event.id,
+    status: 'processing',
+    n8nStatus: n8nResponse.status,
+    message: 'Event recorded and accepted by n8n. Check n8n execution history for downstream action results.',
+  }, 202);
 });
