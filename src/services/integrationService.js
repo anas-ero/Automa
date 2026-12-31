@@ -5,6 +5,27 @@ import { databaseService } from './databaseService.js';
 
 const STORAGE_KEY = 'integrations';
 
+async function applyLiveOAuthStatuses(integrations) {
+  if (!supabase) return integrations;
+  try {
+    const { data, error } = await supabase.functions.invoke('google-gmail-status');
+    if (error || typeof data?.connected !== 'boolean') return integrations;
+    return integrations.map((item) =>
+      item.provider === 'gmail'
+        ? {
+            ...item,
+            status: data.connected ? 'connected' : 'not_connected',
+            accountLabel: data.connected ? data.accountEmail || item.accountLabel : null,
+            lastCheckedAt: data.updatedAt || item.lastCheckedAt,
+          }
+        : item
+    );
+  } catch {
+    // Keep the last known integration state if the OAuth status service is unavailable.
+    return integrations;
+  }
+}
+
 export const integrationService = {
   async list(workspaceId, useRemote = false) {
     if (useRemote && databaseService.isRemoteEnabled() && workspaceId) {
@@ -13,7 +34,7 @@ export const integrationService = {
         .select('*')
         .eq('workspace_id', workspaceId);
       if (!error && data?.length) {
-        return INITIAL_INTEGRATIONS.map((base) => {
+        const mapped = INITIAL_INTEGRATIONS.map((base) => {
           const match = data.find((d) => d.provider === base.provider);
           if (!match) return base;
           return {
@@ -25,13 +46,14 @@ export const integrationService = {
             lastCheckedAt: match.last_checked_at,
           };
         });
+        return applyLiveOAuthStatuses(mapped);
       }
     }
 
     const stored = databaseService.readLocal(STORAGE_KEY, null);
-    if (stored && Array.isArray(stored)) return stored;
+    if (stored && Array.isArray(stored)) return applyLiveOAuthStatuses(stored);
     databaseService.writeLocal(STORAGE_KEY, INITIAL_INTEGRATIONS);
-    return INITIAL_INTEGRATIONS;
+    return applyLiveOAuthStatuses(INITIAL_INTEGRATIONS);
   },
 
   saveAllLocal(integrations) {
