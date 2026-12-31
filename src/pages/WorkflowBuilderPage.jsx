@@ -547,7 +547,7 @@ export default function WorkflowBuilderPage() {
                     <p className="text-xs text-zinc-600 dark:text-zinc-400">The existing secret is not retrievable. Rotate it to create and reveal a new secret.</p>
                   )}
                   <div className="rounded-lg bg-white/80 p-3 text-xs text-zinc-600 dark:bg-zinc-900/70 dark:text-zinc-300">
-                    Send headers <code>X-Automa-Secret</code>, <code>X-Automa-Timestamp</code> (Unix seconds), and <code>X-Automa-Signature</code> (<code>sha256=HMAC_SHA256(secret, timestamp + "." + rawBody)</code>).
+                    Send headers <code>X-Automa-Secret</code>, <code>X-Automa-Timestamp</code>, <code>X-Automa-Request-Id</code>, and <code>X-Automa-Signature</code> (<code>sha256=HMAC_SHA256(secret, timestamp + "." + requestId + "." + rawBody)</code>).
                   </div>
                   <Button variant="secondary" onClick={handleRotateWebhookSecret} disabled={webhookLoading}>
                     Rotate signing secret
