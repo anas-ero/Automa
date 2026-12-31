@@ -27,11 +27,13 @@ create table if not exists public.webhook_events (
   endpoint_id uuid not null references public.webhook_endpoints(id) on delete cascade,
   automation_id uuid not null references public.automations(id) on delete cascade,
   workspace_id uuid not null references public.workspaces(id) on delete cascade,
+  request_id text not null,
   payload jsonb not null,
   status text not null default 'received' check (status in ('received', 'processing', 'completed', 'failed')),
   received_at timestamptz not null default now(),
   processed_at timestamptz,
-  error_message text
+  error_message text,
+  unique (endpoint_id, request_id)
 );
 create index if not exists idx_webhook_events_automation_received
   on public.webhook_events(automation_id, received_at desc);
