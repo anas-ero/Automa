@@ -127,9 +127,11 @@ export function AppProvider({ children }) {
   const saveAutomation = useCallback(
     async (payload, existingId = null) => {
       const existing = existingId ? automations.find((a) => a.id === existingId) : null;
-      const record = automationService.buildWorkflowRecord(payload, existing);
+      let record = automationService.buildWorkflowRecord(payload, existing);
 
-      // Honestly verify integration status when trying to activate
+      // Incoming webhook triggers use a generated per-automation endpoint, not a
+      // workspace-level "Webhooks" integration. Gmail OAuth status is synchronized
+      // into integrationService.list() from google-gmail-status.
       const missing = getMissingIntegrations(record, integrations);
       if (record.status === 'active' && missing.length > 0) {
         record.status = 'connection_required';
@@ -147,15 +149,37 @@ export function AppProvider({ children }) {
         });
       }
 
-      const nextList = existing
+      let nextList = existing
         ? automations.map((a) => (a.id === existingId ? record : a))
         : [record, ...automations];
-
       setAutomations(nextList);
       await automationService.saveAllLocal(nextList);
 
-      if (session?.user && !workspace.isDemo && !existing) {
-        await automationService.createRemote(workspace.id, session.user.id, record);
+      if (session?.user && !workspace.isDemo) {
+        if (existing && !existing.isDemo) {
+          const result = await automationService.updateRemote(workspace.id, existing.id, record);
+          if (result.error) {
+            addToast({
+              title: 'Automation saved locally',
+              description: 'The remote workflow could not be updated. Check your connection and try again.',
+              type: 'warning',
+            });
+          }
+        } else if (!existing) {
+          const result = await automationService.createRemote(workspace.id, session.user.id, record);
+          if (result.data?.id) {
+            record = { ...record, id: result.data.id, workspaceId: workspace.id, isDemo: false };
+            nextList = [record, ...automations];
+            setAutomations(nextList);
+            await automationService.saveAllLocal(nextList);
+          } else if (result.error) {
+            addToast({
+              title: 'Automation saved locally only',
+              description: 'Supabase did not save this workflow. A webhook URL cannot be created until it is saved remotely.',
+              type: 'warning',
+            });
+          }
+        }
       }
 
       return record;
