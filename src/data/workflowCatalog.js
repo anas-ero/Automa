@@ -192,11 +192,11 @@ export const INTEGRATION_META = {
     name: 'Webhooks',
     authType: 'webhook',
     category: 'Developer',
-    description: 'Receive JSON events from web forms or send outbound HTTPS requests to any API.',
+    description: 'Send workflow data to external HTTPS endpoints. Incoming webhook triggers generate a dedicated URL per automation.',
     setupSteps: [
-      'Provide a valid HTTPS destination URL for outbound requests.',
-      'Optional: set a signing header secret on your receiving service to verify payloads.',
-      'Verify delivery using a server-side endpoint before activating live runs.',
+      'For inbound events, choose the Incoming webhook payload trigger in a workflow and copy its generated URL and signing secret.',
+      'For outbound actions, provide a valid HTTPS destination URL in the Send outbound webhook step.',
+      'Keep webhook signing secrets in the sending or receiving service environment, never in frontend source code.',
     ],
   },
   telegram: {
