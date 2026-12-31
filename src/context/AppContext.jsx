@@ -165,11 +165,13 @@ export function AppProvider({ children }) {
               type: 'warning',
             });
           }
-        } else if (!existing) {
+        } else if (!existing || existing.isDemo) {
           const result = await automationService.createRemote(workspace.id, session.user.id, record);
           if (result.data?.id) {
             record = { ...record, id: result.data.id, workspaceId: workspace.id, isDemo: false };
-            nextList = [record, ...automations];
+            nextList = existing
+              ? automations.map((item) => (item.id === existingId ? record : item))
+              : [record, ...automations];
             setAutomations(nextList);
             await automationService.saveAllLocal(nextList);
           } else if (result.error) {
