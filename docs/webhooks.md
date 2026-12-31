@@ -46,6 +46,16 @@ The receiver sends a JSON object with this shape:
     "triggerType": "webhook_received",
     "triggerConfig": {}
   },
+  "steps": [
+    {
+      "order": 1,
+      "type": "action",
+      "actionKey": "send_gmail",
+      "integrationProvider": "gmail",
+      "title": "Send an email",
+      "config": {}
+    }
+  ],
   "payload": {
     "event": "feedback.submitted"
   }
