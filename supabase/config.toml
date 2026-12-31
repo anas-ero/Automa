@@ -1,3 +1,5 @@
+project_id = "automa"
+
 [functions.webhook-receiver]
 verify_jwt = false
 
