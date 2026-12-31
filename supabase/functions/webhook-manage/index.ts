@@ -44,7 +44,7 @@ Deno.serve(async (req) => {
   const { data: existing } = await admin.from('webhook_endpoints').select('id, token').eq('automation_id', automation.id).maybeSingle();
   if (existing && body.action === 'ensure') {
     const { data: settings } = await admin.from('webhook_endpoints').select('id, token, active').eq('id', existing.id).single();
-    const base = url.replace(/\\/$/, '');
+    const base = url.endsWith('/') ? url.slice(0, -1) : url;
     return json({ success: true, url: `${base}/functions/v1/webhook-receiver/${settings!.token}`, active: settings!.active, secretAvailable: false });
   }
 
@@ -56,6 +56,6 @@ Deno.serve(async (req) => {
     ? await admin.from('webhook_endpoints').update(row).eq('id', existing.id)
     : await admin.from('webhook_endpoints').insert(row);
   if (write.error) return json({ success: false, error: 'Could not save webhook endpoint.' }, 500);
-  const base = url.replace(/\\/$/, '');
+  const base = url.endsWith('/') ? url.slice(0, -1) : url;
   return json({ success: true, url: `${base}/functions/v1/webhook-receiver/${token}`, secret, active: true, secretAvailable: true });
 });
