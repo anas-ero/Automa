@@ -9,14 +9,20 @@ async function applyLiveOAuthStatuses(integrations) {
   if (!supabase) return integrations;
   try {
     const { data, error } = await supabase.functions.invoke('google-gmail-status');
-    if (error || typeof data?.connected !== 'boolean') return integrations;
+    if (error) return integrations;
+
+    // Supabase may return a string when an Edge Function responds with a text
+    // content-type; IntegrationsPage already handles this response shape.
+    const result = typeof data === 'string' ? JSON.parse(data) : data;
+    if (typeof result?.connected !== 'boolean') return integrations;
+
     return integrations.map((item) =>
       item.provider === 'gmail'
         ? {
             ...item,
-            status: data.connected ? 'connected' : 'not_connected',
-            accountLabel: data.connected ? data.accountEmail || item.accountLabel : null,
-            lastCheckedAt: data.updatedAt || item.lastCheckedAt,
+            status: result.connected ? 'connected' : 'not_connected',
+            accountLabel: result.connected ? result.accountEmail || item.accountLabel : null,
+            lastCheckedAt: result.updatedAt || item.lastCheckedAt,
           }
         : item
     );
@@ -27,6 +33,10 @@ async function applyLiveOAuthStatuses(integrations) {
 }
 
 export const integrationService = {
+  async refreshLiveOAuthStatuses(integrations = []) {
+    return applyLiveOAuthStatuses(integrations);
+  },
+
   async list(workspaceId, useRemote = false) {
     if (useRemote && databaseService.isRemoteEnabled() && workspaceId) {
       const { data, error } = await supabase
