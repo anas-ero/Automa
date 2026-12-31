@@ -1,9 +1,13 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
+// Endpoint management is protected by the caller's Supabase user JWT and an
+// ownership check below. A wildcard CORS origin is safe here because CORS is
+// not the authorization mechanism; it also avoids local dev-port mismatches.
 const corsHeaders = {
-  'Access-Control-Allow-Origin': Deno.env.get('FLOWKIT_APP_URL') || 'http://localhost:5173',
+  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Max-Age': '86400',
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
