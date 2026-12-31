@@ -84,6 +84,15 @@ Deno.serve(async (req) => {
   if (automation.status !== 'active') {
     return json({ success: false, error: 'This automation is not active.' }, 409);
   }
+
+  const { data: workflowSteps, error: stepsError } = await admin.from('workflow_steps')
+    .select('step_order, step_type, action_key, integration_provider, title, config')
+    .eq('automation_id', automation.id)
+    .order('step_order', { ascending: true });
+  if (stepsError) {
+    console.error('[webhook-receiver] Could not load workflow steps:', stepsError.message);
+    return json({ success: false, error: 'Could not load this automation’s configured steps.' }, 500);
+  }
   const expectedEvent = automation.trigger_config?.expectedEvent;
   if (expectedEvent && payload.event !== expectedEvent) {
     return json({ success: true, ignored: true, reason: 'Event did not match this webhook trigger filter.' }, 202);
@@ -150,6 +159,14 @@ Deno.serve(async (req) => {
       triggerType: automation.trigger_type,
       triggerConfig: automation.trigger_config || {},
     },
+    steps: (workflowSteps || []).map((step) => ({
+      order: step.step_order,
+      type: step.step_type,
+      actionKey: step.action_key,
+      integrationProvider: step.integration_provider,
+      title: step.title,
+      config: step.config || {},
+    })),
     payload,
   };
 
