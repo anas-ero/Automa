@@ -22,7 +22,8 @@ Send a POST request with a JSON object and these headers:
 
 - `X-Automa-Secret`: the signing secret shown once by Automa.
 - `X-Automa-Timestamp`: current Unix time in seconds.
-- `X-Automa-Signature`: `sha256=` followed by the hex HMAC-SHA256 of `timestamp + "." + exact_raw_request_body`, using the signing secret.
+- `X-Automa-Request-Id`: a unique request identifier (at least 16 characters). Reuse it when retrying the same event.
+- `X-Automa-Signature`: `sha256=` followed by the hex HMAC-SHA256 of `timestamp + "." + request_id + "." + exact_raw_request_body`, using the signing secret.
 
 Timestamps are accepted for five minutes. The JSON body is limited to 256 KB. If the trigger has an `expectedEvent` filter, the payload's `event` property must match it.
 
@@ -44,15 +45,17 @@ const payload = {
 
 const rawBody = JSON.stringify(payload);
 const timestamp = String(Math.floor(Date.now() / 1000));
+const requestId = crypto.randomUUID();
 const signature = 'sha256=' + crypto
   .createHmac('sha256', $env.AUTOMA_WEBHOOK_SECRET)
-  .update(timestamp + '.' + rawBody)
+  .update(timestamp + '.' + requestId + '.' + rawBody)
   .digest('hex');
 
 return [{
   json: {
     rawBody,
     timestamp,
+    requestId,
     signature,
   },
 }];
@@ -69,6 +72,7 @@ HTTP Request node:
 - Headers:
   - `X-Automa-Secret`: your `AUTOMA_WEBHOOK_SECRET` environment value
   - `X-Automa-Timestamp`: `{{$json.timestamp}}`
+  - `X-Automa-Request-Id`: `{{$json.requestId}}`
   - `X-Automa-Signature`: `{{$json.signature}}`
 
 For self-hosted n8n, allow the built-in Node `crypto` module for Code nodes if your instance restricts built-in modules.
