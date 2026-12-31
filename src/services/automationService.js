@@ -151,6 +151,48 @@ export const automationService = {
     return { data: mapAutomationFromDb(data, []), error: null };
   },
 
+  async updateRemote(workspaceId, automationId, record) {
+    if (!databaseService.isRemoteEnabled() || !workspaceId || !automationId) return { error: null };
+    const { error: updateError } = await supabase
+      .from('automations')
+      .update({
+        name: record.name,
+        description: record.description,
+        category: record.category,
+        status: record.status,
+        trigger_type: record.triggerType,
+        trigger_label: record.triggerLabel,
+        trigger_config: record.triggerConfig || {},
+        required_integrations: record.requiredIntegrations || [],
+        estimated_minutes_saved: record.estimatedMinutesSaved,
+      })
+      .eq('id', automationId)
+      .eq('workspace_id', workspaceId);
+    if (updateError) return { error: updateError };
+
+    const { error: deleteError } = await supabase
+      .from('workflow_steps')
+      .delete()
+      .eq('automation_id', automationId);
+    if (deleteError) return { error: deleteError };
+
+    if (record.steps?.length) {
+      const { error: insertError } = await supabase.from('workflow_steps').insert(
+        record.steps.map((step) => ({
+          automation_id: automationId,
+          step_order: step.order,
+          step_type: step.type,
+          integration_provider: step.integrationProvider || null,
+          title: step.title,
+          action_key: step.actionKey,
+          config: step.config || {},
+        }))
+      );
+      if (insertError) return { error: insertError };
+    }
+    return { error: null };
+  },
+
   async deleteRemote(automationId) {
     if (!databaseService.isRemoteEnabled() || !automationId) return { error: null };
     return supabase.from('automations').delete().eq('id', automationId);
