@@ -50,6 +50,7 @@ export default function WorkflowBuilderPage() {
   const [triggerConfig, setTriggerConfig] = useState({});
   const [webhookDetails, setWebhookDetails] = useState(null);
   const [webhookLoading, setWebhookLoading] = useState(false);
+  const [savedAutomationId, setSavedAutomationId] = useState(id || null);
   const [actionSteps, setActionSteps] = useState([
     {
       id: `action-init-1`,
@@ -166,7 +167,7 @@ export default function WorkflowBuilderPage() {
     );
   };
 
-  const handleGenerateWebhook = async (automationId = existing?.id) => {
+  const handleGenerateWebhook = async (automationId = savedAutomationId || existing?.id) => {
     if (!automationId || String(automationId).startsWith('auto-')) {
       addToast({
         title: 'Save this automation first',
@@ -194,7 +195,7 @@ export default function WorkflowBuilderPage() {
   };
 
   const handleRotateWebhookSecret = async () => {
-    const automationId = existing?.id;
+    const automationId = savedAutomationId || existing?.id;
     if (!automationId || String(automationId).startsWith('auto-')) return;
     setWebhookLoading(true);
     try {
@@ -220,6 +221,10 @@ export default function WorkflowBuilderPage() {
       addToast({ title: 'Copy failed', description: 'Select the value and copy it manually.', type: 'warning' });
     }
   };
+
+  useEffect(() => {
+    if (existing?.id) setSavedAutomationId(existing.id);
+  }, [existing?.id]);
 
   useEffect(() => {
     if (existing && triggerKey === 'webhook_received' && !existing.isDemo) {
@@ -285,8 +290,10 @@ export default function WorkflowBuilderPage() {
         estimatedMinutesSaved,
         steps: compiledSteps,
       },
-      existing?.id || null
+      savedAutomationId || existing?.id || null
     );
+
+    if (savedRecord?.id) setSavedAutomationId(savedRecord.id);
 
     if (activeTrigger.key === 'webhook_received') {
       setStatus(savedRecord?.status || desiredStatus);
