@@ -1,82 +1,82 @@
-# Native inbound webhooks
+# Native inbound webhooks and n8n dispatch
 
-Automa creates one inbound endpoint per workflow that uses the `webhook_received` trigger. Customers do not need an n8n account or a third-party webhook host; n8n is only one possible sender.
+Automa exposes a signed inbound webhook URL for each workflow that uses the `webhook_received` trigger. After authenticating and recording an event, the Supabase Edge Function can forward it to one private n8n webhook. Customers do not need an n8n account or access to the n8n editor.
 
-## Setup
+## Required Supabase Edge Function secrets
 
-1. Apply `supabase/migrations/202612310001_native_webhooks.sql` in the Supabase SQL Editor.
-2. Deploy both Edge Functions:
-   ```bash
-   supabase functions deploy webhook-manage
-   supabase functions deploy webhook-receiver --no-verify-jwt
-   ```
-3. Keep `SUPABASE_SERVICE_ROLE_KEY` configured as an Edge Function secret. Do not add it to Vite environment variables.
-4. In Automa, create or edit a workflow and select **Incoming webhook payload**.
-5. Save the workflow. Automa will generate its URL and a signing secret. Copy the secret immediately; it is not stored in plaintext and cannot be retrieved later. Rotate it if it is lost.
+Configure these in Supabase Dashboard → Edge Functions → Secrets (or with `npx supabase secrets set`):
 
-The project `supabase/config.toml` disables JWT verification only for the public receiver. The management function continues to require a logged-in Supabase user.
+- `N8N_WEBHOOK_URL`: the **Production URL** copied from the n8n Webhook node. It must be an HTTPS URL. For local development, use a temporary HTTPS tunnel to your local n8n instance.
+- `N8N_WEBHOOK_AUTH_VALUE`: the long random value stored in the n8n Header Auth credential. The credential's header name must be `X-Automa-Internal-Key`.
 
-## Request authentication
+Never place the n8n credential value in Vite environment variables or browser code. Do not commit it to Git.
 
-Send a POST request with a JSON object and these headers:
+Example PowerShell command (replace the placeholders locally; do not commit the values):
+
+```powershell
+npx supabase secrets set N8N_WEBHOOK_URL="https://your-public-host/webhook/automa-incoming" N8N_WEBHOOK_AUTH_VALUE="your-private-header-secret"
+```
+
+## n8n Webhook node
+
+1. Add a Webhook node as the workflow trigger.
+2. Method: `POST`.
+3. Path: `automa-incoming` (or your chosen path).
+4. Authentication: `Header Auth`.
+5. Configure a Header Auth credential with header name `X-Automa-Internal-Key` and the same secret as `N8N_WEBHOOK_AUTH_VALUE`.
+6. Set Respond to `Immediately` for the initial integration test.
+7. Save and activate/publish the workflow.
+8. Copy the **Production URL**, not the Test URL.
+
+If n8n runs on the developer's computer, Supabase cannot call `localhost:5678`. Expose the local n8n service through a secure HTTPS tunnel for development, or use a hosted/always-on n8n deployment for production. Temporary tunnel URLs change when the tunnel restarts.
+
+## What Automa sends to n8n
+
+The receiver sends a JSON object with this shape:
+
+```json
+{
+  "source": "automa",
+  "eventId": "event UUID",
+  "requestId": "sender request ID",
+  "receivedAt": "ISO timestamp",
+  "automation": {
+    "id": "automation UUID",
+    "name": "Workflow name",
+    "triggerType": "webhook_received",
+    "triggerConfig": {}
+  },
+  "payload": {
+    "event": "feedback.submitted"
+  }
+}
+```
+
+In n8n, the payload is available under the Webhook node's request body (usually `$json.body.payload` when the Webhook node uses its standard output format).
+
+## Request authentication from external senders
+
+External services send a POST with a JSON object and these headers:
 
 - `X-Automa-Secret`: the signing secret shown once by Automa.
 - `X-Automa-Timestamp`: current Unix time in seconds.
-- `X-Automa-Request-Id`: a unique request identifier (at least 16 characters). Reuse it when retrying the same event.
+- `X-Automa-Request-Id`: unique request identifier (at least 16 characters). Reuse it when retrying the same event.
 - `X-Automa-Signature`: `sha256=` followed by the hex HMAC-SHA256 of `timestamp + "." + request_id + "." + exact_raw_request_body`, using the signing secret.
 
 Timestamps are accepted for five minutes. The JSON body is limited to 256 KB. If the trigger has an `expectedEvent` filter, the payload's `event` property must match it.
 
-## Example n8n workflow
+## Event status semantics
 
-Use a **Code** node before an **HTTP Request** node. Set an n8n environment variable named `AUTOMA_WEBHOOK_SECRET` to the secret copied from Automa.
+- `received`: Automa authenticated and stored the event.
+- `processing`: n8n returned a successful HTTP response and accepted the webhook. This does **not** prove that later n8n nodes (for example, Gmail) completed.
+- `failed`: Automa could not forward the event or n8n rejected it.
 
-Code node (JavaScript):
+Duplicate request IDs are not forwarded a second time. Use a new request ID for a deliberate new attempt. A future execution callback can update Automa's event to `completed` or `failed` after n8n finishes.
 
-```js
-const crypto = require('crypto');
+## Deploy
 
-const payload = {
-  event: 'lead.created',
-  firstName: 'Test',
-  email: 'you@example.com',
-  service: 'Web design',
-};
-
-const rawBody = JSON.stringify(payload);
-const timestamp = String(Math.floor(Date.now() / 1000));
-const requestId = crypto.randomUUID();
-const signature = 'sha256=' + crypto
-  .createHmac('sha256', $env.AUTOMA_WEBHOOK_SECRET)
-  .update(timestamp + '.' + requestId + '.' + rawBody)
-  .digest('hex');
-
-return [{
-  json: {
-    rawBody,
-    timestamp,
-    requestId,
-    signature,
-  },
-}];
+```powershell
+npx supabase functions deploy webhook-receiver --no-verify-jwt
 ```
 
-HTTP Request node:
-
-- Method: `POST`
-- URL: paste the Automa webhook URL
-- Send Body: enabled
-- Body Content Type: `Raw`
-- Content Type: `application/json`
-- Body: `{{$json.rawBody}}`
-- Headers:
-  - `X-Automa-Secret`: your `AUTOMA_WEBHOOK_SECRET` environment value
-  - `X-Automa-Timestamp`: `{{$json.timestamp}}`
-  - `X-Automa-Request-Id`: `{{$json.requestId}}`
-  - `X-Automa-Signature`: `{{$json.signature}}`
-
-For self-hosted n8n, allow the built-in Node `crypto` module for Code nodes if your instance restricts built-in modules.
-
-## Current scope
-
-The receiver authenticates requests, checks that the workflow is active, applies the optional event filter, and records accepted payloads in `webhook_events`. It does **not** yet execute action steps or send Gmail. Do not treat an HTTP 202 response as proof that an automation or email completed; it means the inbound event was recorded. The execution worker and Gmail action runner are a separate implementation phase.
+The public receiver verifies the customer-specific HMAC signature before accessing Supabase or forwarding anything to n8n. The n8n URL and internal Header Auth value remain server-side.
