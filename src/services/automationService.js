@@ -42,6 +42,9 @@ function mapAutomationFromDb(row, steps = []) {
 export function getMissingIntegrations(automation, integrations = []) {
   const required = automation.requiredIntegrations || [];
   return required.filter((provider) => {
+    // Legacy saved workflows may still list webhooks as a connected integration.
+    // Incoming webhook triggers are provisioned per automation instead.
+    if (automation.triggerType === 'webhook_received' && provider === 'webhooks') return false;
     const record = integrations.find((i) => i.provider === provider);
     return !record || record.status !== 'connected';
   });
