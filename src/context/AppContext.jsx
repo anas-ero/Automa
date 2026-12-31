@@ -248,7 +248,13 @@ export function AppProvider({ children }) {
       const target = automations.find((a) => a.id === id);
       if (!target) return { ok: false, missing: [] };
 
-      const missing = getMissingIntegrations(target, integrations);
+      // Refresh OAuth status at run time. The Integrations page can show Gmail
+      // connected while this context still holds an older local "not_connected" value.
+      const latestIntegrations = await integrationService.refreshLiveOAuthStatuses(integrations);
+      setIntegrations(latestIntegrations);
+      integrationService.saveAllLocal(latestIntegrations);
+
+      const missing = getMissingIntegrations(target, latestIntegrations);
       if (missing.length > 0) {
         const missingNames = missing.map((p) => INTEGRATION_META[p]?.name || p);
         const blockedLog = await executionService.recordBlockedAttempt(target, missingNames);
